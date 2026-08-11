@@ -108,7 +108,7 @@ running Claude processes may not reload hook settings.
 
 | Shortcut | Action |
 |---|---|
-| `Enter` | Switch to selected pane |
+| `Enter` | Jump to the selected pane's existing session and window |
 | `Ctrl-x` | Kill selected pane |
 | `Ctrl-v` | Move pane to the right of the origin pane |
 | `Ctrl-s` | Move pane below the origin pane |

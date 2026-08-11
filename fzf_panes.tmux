@@ -20,6 +20,20 @@ update_mru_pane_ids() {
     tmux set -g '@mru_pane_ids' "${n_data[*]}"
 }
 
+focus_pane() {
+    local target_pane=$1 target sid wid pid
+    target=$(tmux display-message -p -t "$target_pane" \
+        $'#{session_id}\t#{window_id}\t#{pane_id}') || return 1
+    IFS=$'\t' read -r sid wid pid <<<$target
+    [[ -n $sid && -n $wid && -n $pid ]] || return 1
+
+    # switch-client alone only selects the session. Select the pane's existing
+    # window explicitly before focusing the pane.
+    tmux switch-client -t "$sid" \; \
+        select-window -t "$wid" \; \
+        select-pane -t "$pid"
+}
+
 do_action() {
     trap 'tmux set -gu @fzf_pane_id' EXIT SIGINT SIGTERM
     current_pane_id=$(tmux display-message -p '#D')
@@ -64,7 +78,7 @@ do_action() {
     id_n=${#ids[@]}
     id1=${ids[0]}
     if ((id_n == 1)); then
-        tmux switch-client -t$id1
+        focus_pane "$id1"
     elif ((id_n > 1)); then
         tmux break-pane -s$id1
         i=1
