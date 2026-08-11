@@ -39,7 +39,7 @@ class Session:
     session_id: str
     cwd: str
     project: str
-    title: str
+    name: str
     updated: float
     message_count: int
     size_bytes: int
@@ -189,10 +189,17 @@ def active_session_ids() -> set[str]:
 
 
 def scan_one(file: pathlib.Path, active_ids: set[str]) -> Session | None:
-    stat = file.stat()
+    try:
+        stat = file.stat()
+    except OSError:
+        # A transcript can disappear between discovery and a Ctrl-r reload.
+        return None
     session_id = file.stem
     cwd = ""
-    title = ""
+    explicit_name = ""
+    ai_name = ""
+    slug = ""
+    first_prompt = ""
     updated = stat.st_mtime
     message_count = 0
 
@@ -210,6 +217,19 @@ def scan_one(file: pathlib.Path, active_ids: set[str]) -> Session | None:
                     session_id = record["sessionId"]
                 if not cwd and isinstance(record.get("cwd"), str):
                     cwd = record["cwd"]
+                # Claude's resume picker uses its generated/custom session
+                # title, not the first prompt. Keep the prompt only as a
+                # fallback for older transcripts without title metadata.
+                for key in ("customTitle", "title", "sessionName"):
+                    value = record.get(key)
+                    if isinstance(value, str) and clean_cell(value):
+                        explicit_name = clean_cell(value, 90)
+                value = record.get("aiTitle")
+                if isinstance(value, str) and clean_cell(value):
+                    ai_name = clean_cell(value, 90)
+                value = record.get("slug")
+                if isinstance(value, str) and clean_cell(value):
+                    slug = clean_cell(value, 90)
                 ts = parse_timestamp(record.get("timestamp"))
                 if ts is not None:
                     updated = max(updated, ts)
@@ -218,13 +238,12 @@ def scan_one(file: pathlib.Path, active_ids: set[str]) -> Session | None:
                     body = clean_cell(message_body(record), 500)
                     if body and not is_noise_message(body):
                         message_count += 1
-                        if not title and role == "user":
-                            title = clean_cell(body, 90)
+                        if not first_prompt and role == "user":
+                            first_prompt = clean_cell(body, 90)
     except OSError:
         return None
 
-    if not title:
-        title = session_id
+    name = explicit_name or ai_name or slug or first_prompt or session_id
     if session_id in active_ids:
         status = "active"
     elif cwd and pathlib.Path(cwd).exists():
@@ -237,7 +256,7 @@ def scan_one(file: pathlib.Path, active_ids: set[str]) -> Session | None:
         session_id=session_id,
         cwd=cwd,
         project=project_from_cwd(cwd, file),
-        title=title,
+        name=name,
         updated=updated,
         message_count=message_count,
         size_bytes=stat.st_size,
@@ -266,7 +285,7 @@ def print_list() -> None:
             f"{fmt_time(session.updated):<16}  "
             f"{session.status:<7}  "
             f"{fit(project_path, 46)}  "
-            f"{fit(session.title, 44)}  "
+            f"{fit(session.name, 44)}  "
             f"{session.message_count:>4}  "
             f"{human_size(session.size_bytes):>9}"
         )
@@ -389,8 +408,8 @@ def claude_command(session: Session) -> str:
 
 
 def window_name(session: Session) -> str:
-    raw = f"claude-{session.project or 'session'}"
-    return re.sub(r"[^A-Za-z0-9_.-]+", "-", raw)[:40] or "claude"
+    raw = session.name or session.project or "claude"
+    return re.sub(r"[\s/:\\]+", "-", clean_cell(raw, 40)).strip("-.") or "claude"
 
 
 def open_session(session: Session, mode: str) -> None:
@@ -490,7 +509,7 @@ def fzf_ui() -> None:
             "--delimiter=\t",
             "--with-nth=2",
             "--nth=2,3",
-            "--header=ID        UPDATED           STATUS   PROJECT PATH                                    TITLE                                           MSG       SIZE",
+            "--header=ID        UPDATED           STATUS   PROJECT PATH                                    NAME                                            MSG       SIZE",
             f"--preview={preview_cmd}",
             "--expect=enter,ctrl-v,ctrl-s,ctrl-o,ctrl-x",
             "--bind=ctrl-i:toggle",
@@ -531,7 +550,7 @@ def fzf_ui() -> None:
         print()
         print(f"Delete {len(sessions)} Claude session(s):")
         for selected_session in sessions[:8]:
-            print(f"- {selected_session.project}: {selected_session.title}")
+            print(f"- {selected_session.project}: {selected_session.name}")
         if len(sessions) > 8:
             print(f"- ... and {len(sessions) - 8} more")
         print()

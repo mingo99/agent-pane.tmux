@@ -120,7 +120,7 @@ Multi-select with `Tab` — selecting multiple panes breaks them into a new wind
 
 ### Claude history actions
 
-`prefix + C` scans `~/.claude/projects` and opens a searchable Claude Code history list. `subagents/` transcripts are skipped by default. Active sessions are previewed with the same raw tmux capture used by the pane navigator; closed sessions use a compact transcript preview with `User` and `Claude` role labels.
+`prefix + C` scans `~/.claude/projects` and opens a searchable Claude Code history list. It displays Claude's generated or custom session name (with slug/first-prompt fallbacks), and restored windows use the same name. `subagents/` transcripts are skipped by default. Active sessions are previewed with the same raw tmux capture used by the pane navigator; closed sessions use a compact transcript preview with `User` and `Claude` role labels.
 
 | Shortcut | Action |
 |---|---|
