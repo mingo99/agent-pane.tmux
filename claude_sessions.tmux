@@ -31,6 +31,13 @@ TRASH_DIR = pathlib.Path(
         HOME / ".local" / "share" / "tmux-claude-sessions" / "trash",
     )
 ).expanduser()
+CACHE_DIR = pathlib.Path(
+    os.environ.get(
+        "AGENT_PANE_CACHE_DIR",
+        pathlib.Path(os.environ.get("XDG_CACHE_HOME", HOME / ".cache")) / "agent-pane",
+    )
+).expanduser()
+SESSION_INDEX = CACHE_DIR / "claude-session-index.json"
 
 
 @dataclass
@@ -44,6 +51,16 @@ class Session:
     message_count: int
     size_bytes: int
     status: str
+
+
+@dataclass
+class TrashEntry:
+    directory: pathlib.Path
+    file: pathlib.Path
+    session_id: str
+    source_path: pathlib.Path
+    project_path: str
+    deleted_at: str
 
 
 def run(args: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -266,11 +283,68 @@ def scan_one(file: pathlib.Path, active_ids: set[str]) -> Session | None:
 
 def scan_sessions() -> list[Session]:
     active_ids = active_session_ids()
+    try:
+        cached = json.loads(SESSION_INDEX.read_text(encoding="utf-8"))
+        if not isinstance(cached, dict):
+            cached = {}
+    except (OSError, ValueError, TypeError):
+        cached = {}
+    refreshed = {}
     sessions = []
     for file in iter_session_files():
-        session = scan_one(file, active_ids)
+        try:
+            stat = file.stat()
+        except OSError:
+            continue
+        signature = f"{stat.st_mtime_ns}:{stat.st_size}"
+        record = cached.get(str(file))
+        session = None
+        if isinstance(record, dict) and record.get("signature") == signature:
+            try:
+                cwd = str(record.get("cwd") or "")
+                session_id = str(record["session_id"])
+                if session_id in active_ids:
+                    status = "active"
+                elif cwd and pathlib.Path(cwd).exists():
+                    status = "ready"
+                else:
+                    status = "missing"
+                session = Session(
+                    file=file,
+                    session_id=session_id,
+                    cwd=cwd,
+                    project=str(record["project"]),
+                    name=str(record["name"]),
+                    updated=float(record["updated"]),
+                    message_count=int(record["message_count"]),
+                    size_bytes=stat.st_size,
+                    status=status,
+                )
+            except (KeyError, TypeError, ValueError):
+                session = None
+        if session is None:
+            session = scan_one(file, active_ids)
         if session is not None:
             sessions.append(session)
+            refreshed[str(file)] = {
+                "signature": signature,
+                "session_id": session.session_id,
+                "cwd": session.cwd,
+                "project": session.project,
+                "name": session.name,
+                "updated": session.updated,
+                "message_count": session.message_count,
+            }
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        temp_index = SESSION_INDEX.with_name(f"{SESSION_INDEX.name}.{os.getpid()}.tmp")
+        temp_index.write_text(
+            json.dumps(refreshed, ensure_ascii=False, separators=(",", ":")) + "\n",
+            encoding="utf-8",
+        )
+        temp_index.replace(SESSION_INDEX)
+    except OSError:
+        pass
     rank = {"active": 0, "ready": 1, "missing": 2}
     sessions.sort(key=lambda s: (rank.get(s.status, 9), -s.updated, s.project.lower()))
     return sessions
@@ -432,7 +506,9 @@ def open_session(session: Session, mode: str) -> None:
 
 
 def trash_session(session: Session) -> pathlib.Path:
-    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    if session.status == "active":
+        raise RuntimeError(f"cannot delete active session: {session.session_id}")
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     dest_dir = TRASH_DIR / f"{stamp}-{session.session_id}"
     dest_dir.mkdir(parents=True, exist_ok=False)
     dest_file = dest_dir / session.file.name
@@ -442,16 +518,117 @@ def trash_session(session: Session) -> pathlib.Path:
         "project_path": session.cwd,
         "deleted_at": dt.datetime.now().isoformat(timespec="seconds"),
     }
-    (dest_dir / "metadata.json").write_text(
-        json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    shutil.move(str(session.file), str(dest_file))
+    try:
+        (dest_dir / "metadata.json").write_text(
+            json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        shutil.move(str(session.file), str(dest_file))
+    except Exception:
+        shutil.rmtree(dest_dir, ignore_errors=True)
+        raise
     return dest_dir
 
 
 def delete_session_permanently(session: Session) -> None:
+    if session.status == "active":
+        raise RuntimeError(f"cannot delete active session: {session.session_id}")
     session.file.unlink()
+
+
+def scan_trash() -> list[TrashEntry]:
+    if not TRASH_DIR.exists():
+        return []
+    entries = []
+    for metadata_file in TRASH_DIR.glob("*/metadata.json"):
+        try:
+            metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
+            directory = metadata_file.parent
+            files = [path for path in directory.glob("*.jsonl") if path.is_file()]
+            if not files:
+                continue
+            entries.append(
+                TrashEntry(
+                    directory=directory,
+                    file=files[0],
+                    session_id=str(metadata.get("session_id") or files[0].stem),
+                    source_path=pathlib.Path(str(metadata["source_path"])),
+                    project_path=str(metadata.get("project_path") or ""),
+                    deleted_at=str(metadata.get("deleted_at") or ""),
+                )
+            )
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    entries.sort(key=lambda entry: entry.deleted_at, reverse=True)
+    return entries
+
+
+def restore_trash(entry: TrashEntry) -> pathlib.Path:
+    if entry.source_path.exists():
+        raise RuntimeError(f"restore target already exists: {entry.source_path}")
+    entry.source_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(entry.file), str(entry.source_path))
+    shutil.rmtree(entry.directory)
+    return entry.source_path
+
+
+def delete_trash(entry: TrashEntry) -> None:
+    shutil.rmtree(entry.directory)
+
+
+def trash_ui() -> None:
+    entries = scan_trash()
+    if not entries:
+        print("Trash is empty.")
+        input("Press Enter to return to sessions...")
+        return
+
+    rows = []
+    by_directory = {}
+    for entry in entries:
+        key = str(entry.directory)
+        by_directory[key] = entry
+        project = pathlib.Path(entry.project_path).name if entry.project_path else "unknown"
+        visible = f"{entry.deleted_at:<19}  {entry.session_id[:12]:<12}  {fit(project, 24)}  {entry.source_path}"
+        rows.append(f"{key}\t{visible}")
+
+    script = pathlib.Path(__file__).resolve()
+    preview_cmd = f"{shell_quote(str(script))} --preview {{1}}/*.jsonl"
+    proc = run(
+        [
+            "fzf",
+            "--layout=reverse",
+            "--info=inline",
+            "--border=rounded",
+            "--border-label= Enter restore  Ctrl-x delete permanently  Esc return ",
+            "--delimiter=\t",
+            "--with-nth=2",
+            "--expect=enter,ctrl-x",
+            "--prompt=Trash > ",
+            f"--preview={preview_cmd}",
+            "--preview-window=down:55%",
+        ],
+        input="\n".join(rows) + "\n",
+        stdout=subprocess.PIPE,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return
+    lines = proc.stdout.splitlines()
+    key = lines[0].strip()
+    if len(lines) < 2:
+        return
+    entry = by_directory.get(lines[1].split("\t", 1)[0])
+    if entry is None:
+        return
+    if key in ("", "enter"):
+        restored = restore_trash(entry)
+        print(f"Restored to {restored}")
+    elif key == "ctrl-x":
+        confirm = input(f"Permanently delete {entry.session_id}? Type y to confirm: ").strip().lower()
+        if confirm == "y":
+            delete_trash(entry)
+            print("Trash entry permanently deleted.")
+    input("Press Enter to return to sessions...")
 
 
 def copy_id(file_value: str) -> None:
@@ -490,7 +667,7 @@ def fzf_ui() -> None:
             "--info=inline",
             "--padding=1",
             "--border=rounded",
-            "--border-label= Enter window  Ctrl-v right  Ctrl-s bottom  Ctrl-o origin  Ctrl-x trash  Ctrl-y copy  Ctrl-r refresh  Alt-p preview ",
+            "--border-label= Enter window  Ctrl-v right  Ctrl-s bottom  Ctrl-o origin  Ctrl-x trash  Ctrl-z trash manager  Ctrl-y copy  Ctrl-r refresh  Alt-p preview ",
             "--border-label-pos=2:bottom",
             "--input-border=rounded",
             "--input-label= Search Claude sessions ",
@@ -511,7 +688,7 @@ def fzf_ui() -> None:
             "--nth=2,3",
             "--header=ID        UPDATED           STATUS   PROJECT PATH                                    NAME                                            MSG       SIZE",
             f"--preview={preview_cmd}",
-            "--expect=enter,ctrl-v,ctrl-s,ctrl-o,ctrl-x",
+            "--expect=enter,ctrl-v,ctrl-s,ctrl-o,ctrl-x,ctrl-z",
             "--bind=ctrl-i:toggle",
             "--bind=ctrl-x:select+accept",
             "--bind=alt-p:toggle-preview",
@@ -527,6 +704,9 @@ def fzf_ui() -> None:
     lines = proc.stdout.splitlines()
     key = lines[0].strip()
     rows = lines[1:]
+    if key == "ctrl-z":
+        trash_ui()
+        os.execv(sys.executable, [sys.executable, str(script)])
     row = rows[0] if rows else ""
     if not row:
         return
@@ -547,6 +727,14 @@ def fzf_ui() -> None:
                 continue
         if not sessions:
             sessions = [session]
+        active = [selected_session for selected_session in sessions if selected_session.status == "active"]
+        if active:
+            print()
+            print("Active Claude sessions cannot be deleted:")
+            for selected_session in active:
+                print(f"- {selected_session.session_id}: {selected_session.name}")
+            input("Press Enter to return to sessions...")
+            os.execv(sys.executable, [sys.executable, str(script)])
         print()
         print(f"Delete {len(sessions)} Claude session(s):")
         for selected_session in sessions[:8]:

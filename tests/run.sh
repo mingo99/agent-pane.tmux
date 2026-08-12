@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$ROOT"
+
+bash -n agent.tmux fzf_panes.tmux scripts/*.sh tests/*.sh
+python3 -m unittest -v tests/test_claude_sessions.py
+bash tests/test_fzf_panes.sh
+bash tests/test_tmux_integration.sh
+git diff --check

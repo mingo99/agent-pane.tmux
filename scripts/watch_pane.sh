@@ -4,6 +4,7 @@ set -euo pipefail
 
 pane_id="$1"
 window_id="$2"
+watch_finished=0
 
 [[ -z "$pane_id" || -z "$window_id" ]] && exit 1
 
@@ -20,6 +21,15 @@ clear_pane_watch() {
   tmux set-option -p -u -t "$pane_id" @pane_watching 2>/dev/null || true
   tmux set-option -p -u -t "$pane_id" @pane_watch_done 2>/dev/null || true
   tmux set-option -p -u -t "$pane_id" @pane_watch_exit_status 2>/dev/null || true
+  if [[ "$watch_finished" != "1" ]]; then
+    status="$(tmux show-options -pqv -t "$pane_id" @agent_status 2>/dev/null || true)"
+    if [[ "$status" == "running" ]]; then
+      tmux set-option -p -u -t "$pane_id" @agent_status 2>/dev/null || true
+      tmux set-option -p -u -t "$pane_id" @agent_summary 2>/dev/null || true
+      tmux set-option -p -u -t "$pane_id" @agent_updated_at 2>/dev/null || true
+      tmux set-option -p -u -t "$pane_id" @agent_unread 2>/dev/null || true
+    fi
+  fi
 }
 
 trap clear_pane_watch EXIT
@@ -34,13 +44,19 @@ track_start() {
 }
 
 track_completion() {
-  local message now
+  local result="$1" message now active_pane
   message="${current_cmd} finished"
+  [[ "$result" == "failed" ]] && message="${current_cmd} failed"
   now="$(date +%s)"
-  tmux set-option -p -t "$pane_id" @agent_status done 2>/dev/null || true
+  tmux set-option -p -t "$pane_id" @agent_status "$result" 2>/dev/null || true
   tmux set-option -p -t "$pane_id" @agent_summary "$message" 2>/dev/null || true
   tmux set-option -p -t "$pane_id" @agent_updated_at "$now" 2>/dev/null || true
-  tmux set-option -p -t "$pane_id" @agent_unread 1 2>/dev/null || true
+  active_pane="$(tmux display-message -p '#{pane_id}' 2>/dev/null || true)"
+  if [[ "$active_pane" != "$pane_id" ]]; then
+    tmux set-option -p -t "$pane_id" @agent_unread 1 2>/dev/null || true
+  else
+    tmux set-option -p -u -t "$pane_id" @agent_unread 2>/dev/null || true
+  fi
 }
 
 if [[ "$current_cmd" == "$pane_shell" ]]; then
@@ -53,18 +69,15 @@ case "$current_cmd" in
   claude|codex) exit 0 ;;
 esac
 
-tmux set -wu -t "$window_id" @unread 2>/dev/null || true
-tmux set -wu -t "$window_id" @watch_failed 2>/dev/null || true
-tmux set -w -t "$window_id" @watching 1 2>/dev/null || true
 tmux set-option -p -t "$pane_id" @pane_watching 1 2>/dev/null || true
 tmux set-option -p -t "$pane_id" @pane_watch_done 0 2>/dev/null || true
 tmux set-option -p -u -t "$pane_id" @pane_watch_exit_status 2>/dev/null || true
-tmux refresh-client -S
+tmux refresh-client -S 2>/dev/null || true
 track_start
 
 while true; do
   sleep 1
-  watching=$(tmux show -wv -t "$window_id" @watching 2>/dev/null || true)
+  watching=$(tmux show-options -pqv -t "$pane_id" @pane_watching 2>/dev/null || true)
   [[ "$watching" != "1" ]] && exit 0
   watch_done=$(tmux show-options -pv -t "$pane_id" @pane_watch_done 2>/dev/null || true)
   [[ "$watch_done" == "1" ]] && break
@@ -76,12 +89,11 @@ done
 
 exit_status=$(tmux show-options -pv -t "$pane_id" @pane_watch_exit_status 2>/dev/null || true)
 
-tmux set -wu -t "$window_id" @watching 2>/dev/null || true
 if [[ "$exit_status" =~ ^[0-9]+$ && "$exit_status" != "0" ]]; then
-  tmux set -w -t "$window_id" @watch_failed 1 2>/dev/null || true
+  result=failed
 else
-  tmux set -wu -t "$window_id" @watch_failed 2>/dev/null || true
+  result=done
 fi
-tmux set -w -t "$window_id" @unread 1 2>/dev/null || true
-tmux refresh-client -S
-track_completion
+tmux refresh-client -S 2>/dev/null || true
+watch_finished=1
+track_completion "$result"

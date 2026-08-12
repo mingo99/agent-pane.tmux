@@ -18,61 +18,66 @@ SCRIPTS="$CURRENT_DIR/scripts"
 # Hooks — clear unread/watch state on focus events
 # ============================================================
 
-tmux set-hook -g client-attached \
+tmux set-hook -g 'client-attached[910]' \
   "run -b \"bash '$SCRIPTS/clear_agent_pane_state.sh' #{q:pane_id} #{q:window_id}\""
 
-tmux set-hook -g after-select-pane \
+tmux set-hook -g 'after-select-pane[910]' \
   "run -b \"bash '$SCRIPTS/clear_agent_pane_state.sh' #{q:pane_id} #{q:window_id}\""
-tmux set-hook -ag after-select-pane \
+tmux set-hook -g 'after-select-pane[911]' \
   "run -b \"bash '$CURRENT_DIR/fzf_panes.tmux' update_mru_pane_ids\""
 
-tmux set-hook -g after-select-window \
+tmux set-hook -g 'after-select-window[910]' \
   "run -b \"bash '$SCRIPTS/clear_agent_pane_state.sh' #{q:pane_id} #{q:window_id}\""
-tmux set-hook -ag after-select-window \
+tmux set-hook -g 'after-select-window[911]' \
   "run -b \"bash '$CURRENT_DIR/fzf_panes.tmux' update_mru_pane_ids\""
 
-tmux set-hook -g client-session-changed \
+tmux set-hook -g 'client-session-changed[910]' \
   "run -b \"bash '$SCRIPTS/clear_agent_pane_state.sh' #{q:pane_id} #{q:window_id}\""
 
 # ============================================================
 # Keybindings
 # ============================================================
 
-# Remove legacy global bindings from older plugin versions.
-tmux unbind -n M-b 2>/dev/null || true
-tmux unbind -n M-w 2>/dev/null || true
-tmux unbind -n M-m 2>/dev/null || true
-tmux unbind -n M-M 2>/dev/null || true
+option_or_default() {
+  local option="$1" fallback="$2" value
+  value="$(tmux show-option -gqv "$option")"
+  printf '%s' "${value:-$fallback}"
+}
+
+KEY_TOGGLE_UNREAD="$(option_or_default @agent-pane-key-toggle-unread b)"
+KEY_WATCH="$(option_or_default @agent-pane-key-watch w)"
+KEY_LATEST="$(option_or_default @agent-pane-key-latest m)"
+KEY_BACK="$(option_or_default @agent-pane-key-back M)"
+KEY_PANES="$(option_or_default @agent-pane-key-panes f)"
+KEY_SESSIONS="$(option_or_default @agent-pane-key-sessions C)"
+POPUP_WIDTH="$(option_or_default @agent-pane-popup-width 92%)"
+POPUP_HEIGHT="$(option_or_default @agent-pane-popup-height 88%)"
 
 # Toggle unread marker on current window
-tmux bind b run-shell \
+tmux bind "$KEY_TOGGLE_UNREAD" run-shell \
   'val=$(tmux show -wv @unread 2>/dev/null); if [ "$val" = "1" ]; then tmux set -wu @unread; tmux set -wu @watch_failed; else tmux set -w @unread 1; tmux set -wu @watch_failed; fi; tmux refresh-client -S'
 
 # Toggle pane watch (monitor command completion)
-tmux bind w run-shell -b \
-  "val=\$(tmux show-options -wqv @watching); if [ \"\$val\" = \"1\" ]; then tmux set -wu @watching; tmux set -wu @watch_failed; tmux refresh-client -S; else bash '$SCRIPTS/watch_pane.sh' \"#{pane_id}\" \"#{window_id}\"; fi"
+tmux bind "$KEY_WATCH" run-shell -b \
+  "val=\$(tmux show-options -pqv -t \"#{pane_id}\" @pane_watching); if [ \"\$val\" = \"1\" ]; then tmux set-option -p -u -t \"#{pane_id}\" @pane_watching; tmux refresh-client -S; else bash '$SCRIPTS/watch_pane.sh' \"#{pane_id}\" \"#{window_id}\"; fi"
 
 # Jump to latest notified pane
-tmux bind m run-shell \
+tmux bind "$KEY_LATEST" run-shell \
   "test -f '$SCRIPTS/focus_latest_notified.sh' && bash '$SCRIPTS/focus_latest_notified.sh' || true"
 
 # Jump back to last origin pane
-tmux bind M run-shell \
+tmux bind "$KEY_BACK" run-shell \
   "test -f '$SCRIPTS/focus_last_origin.sh' && bash '$SCRIPTS/focus_last_origin.sh' || true"
 
 # fzf pane navigator in a popup
-tmux bind f display-popup -E -w 92% -h 88% -T ' pane navigator ' \
+tmux bind "$KEY_PANES" display-popup -E -w "$POPUP_WIDTH" -h "$POPUP_HEIGHT" -T ' pane navigator ' \
   -b rounded -s 'bg=default,fg=default' -S 'bg=default,fg=default' \
   "bash '$CURRENT_DIR/fzf_panes.tmux' do_action"
 
 # Claude Code history manager in a popup
-tmux bind C display-popup -E -w 92% -h 88% -T ' Claude sessions ' \
+tmux bind "$KEY_SESSIONS" display-popup -E -w "$POPUP_WIDTH" -h "$POPUP_HEIGHT" -T ' Claude sessions ' \
   -b rounded -s 'bg=default,fg=default' -S 'bg=default,fg=default' \
   "TMUX_ORIGIN_PANE='#{pane_id}' '$CURRENT_DIR/claude_sessions.tmux'"
-
-# Clean up default bindings that conflict
-tmux unbind P 2>/dev/null || true
-tmux unbind N 2>/dev/null || true
 
 # ============================================================
 # Status bar — append agent task icon to window format

@@ -20,15 +20,13 @@ has_watch=0
 [[ "$unread" == "1" && "$watch_failed" == "1" ]] && has_fail=1
 [[ "$watching" == "1" ]] && has_watch=1
 
-question_pane=$(tmux list-panes -t "$window_id" -F '#{@op_question_pending}' 2>/dev/null | grep -F -m1 -x '1' || true)
-[[ -n "$question_pane" ]] && has_question=1
-
-agent_state=$(tmux list-panes -t "$window_id" -F '#{@agent_status}:#{@agent_unread}' 2>/dev/null || true)
-agent_unread=$(grep -m1 ':1$' <<< "$agent_state" || true)
-[[ -n "$agent_unread" ]] && has_bell=1
-
-agent_running=$(grep -m1 '^running:' <<< "$agent_state" || true)
-[[ -n "$agent_running" ]] && has_watch=1
+pane_format=$'#{@op_question_pending}\x1f#{@agent_status}\x1f#{@agent_unread}'
+while IFS=$'\x1f' read -r question status pane_unread; do
+  [[ "$question" == "1" ]] && has_question=1
+  [[ "$pane_unread" == "1" ]] && has_bell=1
+  [[ "$status" == "failed" && "$pane_unread" == "1" ]] && has_fail=1
+  [[ "$status" == "running" ]] && has_watch=1
+done < <(tmux list-panes -t "$window_id" -F "$pane_format" 2>/dev/null || true)
 
 if (( has_question )); then
   printf '#[fg=#7dcfff]󰋗'

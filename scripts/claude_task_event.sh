@@ -1,68 +1,39 @@
 #!/usr/bin/env bash
-# Bridge Claude Code lifecycle hooks to tmux pane/window state.
+# Bridge Claude Code lifecycle hooks to the generic agent event adapter.
 set -euo pipefail
 
 event="${1:-}"
-pane_id="${TMUX_PANE:-}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-if [[ -z "$pane_id" ]]; then
-  exit 0
-fi
-
-if ! tmux has-session 2>/dev/null; then
-  exit 0
-fi
-
-window_id="$(tmux display-message -p -t "$pane_id" '#{window_id}' 2>/dev/null || true)"
-active_pane="$(tmux display-message -p '#{pane_id}' 2>/dev/null || true)"
-
-set_pane() {
-  tmux set-option -p -t "$pane_id" "$@" 2>/dev/null || true
-}
-
-unset_pane() {
-  tmux set-option -p -u -t "$pane_id" "$1" 2>/dev/null || true
-}
-
-set_window_unread() {
-  if [[ -n "$window_id" && "$pane_id" != "$active_pane" ]]; then
-    tmux set-option -w -t "$window_id" @unread 1 2>/dev/null || true
+# Claude sends the session id in hook JSON. Persisting it on the pane lets the
+# history manager protect sessions started outside its own restore UI.
+if [[ ! -t 0 ]] && command -v python3 >/dev/null 2>&1; then
+  payload="$(cat)"
+  session_id="$(python3 -c '
+import json
+import sys
+try:
+    value = json.load(sys.stdin)
+    print(value.get("session_id") or value.get("sessionId") or "")
+except (json.JSONDecodeError, AttributeError):
+    pass
+' <<<"$payload")"
+  if [[ -n "$session_id" && -n "${TMUX_PANE:-}" ]]; then
+    tmux set-option -p -t "$TMUX_PANE" @claude_session_id "$session_id" 2>/dev/null || true
   fi
-}
+fi
 
 case "$event" in
   start)
-    set_pane @agent_status running
-    set_pane @agent_updated_at "$(date +%s)"
-    unset_pane @agent_unread
-    unset_pane @op_question_pending
-    if [[ -n "$window_id" ]]; then
-      tmux set-option -w -u -t "$window_id" @watch_failed 2>/dev/null || true
-    fi
+    exec "$SCRIPT_DIR/agent_task_event.sh" start
     ;;
   stop)
-    set_pane @agent_status done
-    set_pane @agent_updated_at "$(date +%s)"
-    unset_pane @op_question_pending
-    if [[ "$pane_id" != "$active_pane" ]]; then
-      set_pane @agent_unread 1
-      set_window_unread
-    else
-      unset_pane @agent_unread
-    fi
+    exec "$SCRIPT_DIR/agent_task_event.sh" done
     ;;
   notify)
-    set_pane @agent_status input
-    set_pane @op_question_pending 1
-    set_pane @agent_updated_at "$(date +%s)"
-    if [[ "$pane_id" != "$active_pane" ]]; then
-      set_pane @agent_unread 1
-      set_window_unread
-    fi
+    exec "$SCRIPT_DIR/agent_task_event.sh" input
     ;;
   *)
     exit 0
     ;;
 esac
-
-tmux refresh-client -S 2>/dev/null || true
