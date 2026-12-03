@@ -163,12 +163,14 @@ print("\t".join(fit(value, limit) for value, limit in zip(values, limits)), end=
         pane_format=$'#{pane_id}\x1f#{session_name}\x1f#{window_index}.#{pane_index}\x1f#{pane_current_command}\x1f#{pane_current_path}\x1f#{window_id}\x1f#{@unread}\x1f#{@watch_failed}\x1f#{@op_question_pending}\x1f#{@agent_status}\x1f#{@agent_unread}\x1f#{@agent_summary}'
         pane_info=$(tmux display-message -p -t "$id" "$pane_format" 2>/dev/null || true)
         [[ -z $pane_info ]] && continue
+        # tmux can print the unit separator as the literal octal escape.
+        pane_info=${pane_info//$'\\037'/$'\x1f'}
         IFS=$'\x1f' read -r pane_id session pane cmd location window_id unread watch_failed question_pending agent_status agent_unread agent_summary <<<$pane_info
         [[ $pane_id == "$TMUX_PANE" ]] && continue
 
         # Classify pane type
         case "$cmd" in
-            claude|codex) kind='agent' ;;
+            claude|codex|pi) kind='agent' ;;
             ssh)          kind='remote' ;;
             zsh|bash|fish) kind='shell' ;;
             *)            kind='process' ;;
