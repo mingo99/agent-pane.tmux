@@ -28,7 +28,8 @@ TMUX="$tmux_env" tmux list-keys -T prefix P | grep -Fq 'user-binding'
 
 tmux -L "$SOCKET" rename-session 'audit|special'
 pane_rows=$(TMUX="$tmux_env" TMUX_PANE="$pane1" bash "$ROOT/fzf_panes.tmux" panes_src)
-grep -Fq 'audit|' <<<"$pane_rows"
+grep -Fq "${pane2}"$'\t''audit|' <<<"$pane_rows"
+grep -Fq 'shell' <<<"$pane_rows"
 
 tmux -L "$SOCKET" select-pane -t "$pane1"
 TMUX="$tmux_env" TMUX_PANE="$pane2" "$ROOT/scripts/agent_task_event.sh" done "background task"

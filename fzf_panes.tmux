@@ -24,7 +24,7 @@ focus_pane() {
     local target_pane=$1 target sid wid pid
     target=$(tmux display-message -p -t "$target_pane" \
         $'#{session_id}\t#{window_id}\t#{pane_id}') || return 1
-    IFS=$'\t' read -r sid wid pid <<<$target
+    IFS=$'\t' read -r sid wid pid <<<"$target"
     [[ -n $sid && -n $wid && -n $pid ]] || return 1
 
     # switch-client alone only selects the session. Select the pane's existing
@@ -73,7 +73,7 @@ do_action() {
             pane_info=($pane_line)
             pane_id=${pane_info[0]}
             [[ $id == $pane_id ]] && ids+=($id)
-        done <<<$selected
+        done <<<"$selected"
     done
 
     id_n=${#ids[@]}
@@ -163,12 +163,14 @@ print("\t".join(fit(value, limit) for value, limit in zip(values, limits)), end=
         pane_format=$'#{pane_id}\x1f#{session_name}\x1f#{window_index}.#{pane_index}\x1f#{pane_current_command}\x1f#{pane_current_path}\x1f#{window_id}\x1f#{@unread}\x1f#{@watch_failed}\x1f#{@op_question_pending}\x1f#{@agent_status}\x1f#{@agent_unread}\x1f#{@agent_summary}'
         pane_info=$(tmux display-message -p -t "$id" "$pane_format" 2>/dev/null || true)
         [[ -z $pane_info ]] && continue
-        IFS=$'\x1f' read -r pane_id session pane cmd location window_id unread watch_failed question_pending agent_status agent_unread agent_summary <<<$pane_info
+        # tmux can print the unit separator as the literal octal escape.
+        pane_info=${pane_info//$'\\037'/$'\x1f'}
+        IFS=$'\x1f' read -r pane_id session pane cmd location window_id unread watch_failed question_pending agent_status agent_unread agent_summary <<<"$pane_info"
         [[ $pane_id == "$TMUX_PANE" ]] && continue
 
         # Classify pane type
         case "$cmd" in
-            claude|codex) kind='agent' ;;
+            claude|codex|pi) kind='agent' ;;
             ssh)          kind='remote' ;;
             zsh|bash|fish) kind='shell' ;;
             *)            kind='process' ;;
@@ -199,7 +201,7 @@ print("\t".join(fit(value, limit) for value, limit in zip(values, limits)), end=
         fi
 
         cells=$(fit_cells "$pane" "$session" "$kind" "$status" "$cmd")
-        IFS=$'\t' read -r pane_cell session_cell kind_cell status_cell command_cell <<<$cells
+        IFS=$'\t' read -r pane_cell session_cell kind_cell status_cell command_cell <<<"$cells"
         visible=$(printf "%s  %s  %s  %b%s\033[0m  %s  %s" \
             "$session_cell" "$pane_cell" "$kind_cell" "$color" "$status_cell" "$command_cell" "$detail")
         printf '%s\t%s\n' "$pane_id" "$visible"

@@ -94,6 +94,37 @@ These hooks map Claude events to tmux pane state:
 Restart any existing Claude Code pane after changing `settings.json`; already
 running Claude processes may not reload hook settings.
 
+## Pi coding agent
+
+Load the bundled extension (requires Pi with the `agent_settled` event):
+
+```sh
+pi -e ~/.config/tmux/plugins/agent-pane.tmux/extensions/pi.ts
+```
+
+For automatic loading, add the absolute path to `extensions` in
+`~/.pi/agent/settings.json`, merging it with existing settings:
+
+```json
+{
+  "extensions": ["/absolute/path/to/agent-pane.tmux/extensions/pi.ts"]
+}
+```
+
+Keep the extension inside this repository: it resolves the status adapter relative
+to its own file. Restart Pi or run `/reload` after changing settings.
+
+| Pi event | tmux state |
+|---|---|
+| `agent_start` | running |
+| `agent_settled` | done, or failed on error/abort; unread when inactive |
+| `session_start` / `session_shutdown` | clear stale status |
+
+Retries and queued follow-ups stay running until Pi settles. Finishing a turn
+marks it done; this extension does not detect interactive prompts from other
+extensions. Pi panes appear as agents in the pane navigator. The saved-session
+history manager remains specific to Claude Code.
+
 ### Generic agent events
 
 Other agents and scripts can report state through the generic adapter while
@@ -248,6 +279,8 @@ Run the complete unit and isolated tmux integration suite with:
 bash tests/run.sh
 ```
 
+The test suite also requires Node.js 24+ for Pi extension tests.
+
 CI runs the same suite on Linux and macOS.
 
 ## Scripts
@@ -255,6 +288,7 @@ CI runs the same suite on Linux and macOS.
 | File | Purpose |
 |---|---|
 | `agent.tmux` | TPM entry point — sets hooks, keybindings, status |
+| `extensions/pi.ts` | Bridges Pi lifecycle events into tmux pane status |
 | `scripts/claude_task_event.sh` | Bridges Claude Code hooks into tmux pane status |
 | `scripts/agent_task_event.sh` | Generic lifecycle adapter for agents and scripts |
 | `scripts/report_command_status.sh` | Reports a watched command's real shell exit status |

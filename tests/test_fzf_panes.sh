@@ -2,19 +2,21 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-CALL_LOG=$(mktemp)
-trap 'rm -f "$CALL_LOG"' EXIT
-export CALL_LOG
+TEST_DIR=$(mktemp -d)
+trap 'rm -rf "$TEST_DIR"' EXIT
+export CALL_LOG="$TEST_DIR/calls"
 
-tmux() {
-    printf '%s\n' "$*" >>"$CALL_LOG"
-    if [[ $1 == display-message ]]; then
-        printf '$7\t@8\t%%9\n'
-    fi
-}
-export -f tmux
+# A PATH stub works even when the parent and child use different Bash versions.
+cat > "$TEST_DIR/tmux" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$CALL_LOG"
+if [[ $1 == display-message ]]; then
+    printf '$7\t@8\t%%9\n'
+fi
+STUB
+chmod +x "$TEST_DIR/tmux"
 
-bash "$ROOT/fzf_panes.tmux" focus_pane %9
+PATH="$TEST_DIR:$PATH" bash "$ROOT/fzf_panes.tmux" focus_pane %9
 
 call_count=$(wc -l <"$CALL_LOG" | tr -d ' ')
 first_call=$(sed -n '1p' "$CALL_LOG")
