@@ -74,10 +74,10 @@ tmux bind "$KEY_PANES" display-popup -E -w "$POPUP_WIDTH" -h "$POPUP_HEIGHT" -T 
   -b rounded -s 'bg=default,fg=default' -S 'bg=default,fg=default' \
   "bash '$CURRENT_DIR/fzf_panes.tmux' do_action"
 
-# Claude Code history manager in a popup
-tmux bind "$KEY_SESSIONS" display-popup -E -w "$POPUP_WIDTH" -h "$POPUP_HEIGHT" -T ' Claude sessions ' \
+# Unified agent session picker. Leave tmux's lowercase c binding alone.
+tmux bind "$KEY_SESSIONS" display-popup -E -d '#{pane_current_path}' -w "$POPUP_WIDTH" -h "$POPUP_HEIGHT" -T ' Agent sessions ' \
   -b rounded -s 'bg=default,fg=default' -S 'bg=default,fg=default' \
-  "TMUX_ORIGIN_PANE='#{pane_id}' '$CURRENT_DIR/claude_sessions.tmux'"
+  "TMUX_ORIGIN_PANE='#{pane_id}' '$CURRENT_DIR/claude_sessions.tmux' --agents"
 
 # ============================================================
 # Status bar — append agent task icon to window format

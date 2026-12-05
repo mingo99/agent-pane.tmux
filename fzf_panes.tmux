@@ -170,7 +170,7 @@ print("\t".join(fit(value, limit) for value, limit in zip(values, limits)), end=
 
         # Classify pane type
         case "$cmd" in
-            claude|codex|pi) kind='agent' ;;
+            claude|codex|pi|opencode|zcode|kimi) kind='agent' ;;
             ssh)          kind='remote' ;;
             zsh|bash|fish) kind='shell' ;;
             *)            kind='process' ;;

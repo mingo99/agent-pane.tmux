@@ -10,7 +10,7 @@ pass() { printf 'PASS  %s\n' "$*"; }
 warn() { printf 'WARN  %s\n' "$*"; warnings=$((warnings + 1)); }
 fail() { printf 'FAIL  %s\n' "$*"; failures=$((failures + 1)); }
 
-for command in bash tmux python3 fzf claude; do
+for command in bash tmux python3 fzf; do
   if command -v "$command" >/dev/null 2>&1; then
     case "$command" in
       tmux) version="$(tmux -V 2>&1 | head -n 1 || true)" ;;
@@ -33,11 +33,16 @@ for file in agent.tmux fzf_panes.tmux claude_sessions.tmux scripts/agent_task_ev
   fi
 done
 
-claude_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-if [[ -d "$claude_dir/projects" ]]; then
-  pass "Claude history: $claude_dir/projects"
+agent_clis=()
+for command in claude pi codex opencode zcode kimi; do
+  if command -v "$command" >/dev/null 2>&1; then
+    agent_clis+=("$command")
+  fi
+done
+if (( ${#agent_clis[@]} )); then
+  pass "Agent CLIs: ${agent_clis[*]}"
 else
-  warn "Claude history directory not found: $claude_dir/projects"
+  warn "No supported agent CLI is on PATH"
 fi
 
 if tmux list-sessions >/dev/null 2>&1; then

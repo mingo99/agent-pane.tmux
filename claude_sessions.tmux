@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""
-Claude Code session manager for tmux.
-
-Scans ~/.claude/projects, previews transcripts with fzf, restores sessions into
-normal tmux windows/panes, and moves deleted transcripts to a local trash.
-"""
+"""tmux session picker with shared agent history and a legacy Claude manager."""
 
 from __future__ import annotations
 
@@ -14,12 +9,18 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
 import unicodedata
+from collections import deque
 from dataclasses import dataclass
 from typing import Iterable
+
+import session_providers
+from session_history import HistoryEntry, SessionTrash
 
 
 HOME = pathlib.Path.home()
@@ -38,6 +39,14 @@ CACHE_DIR = pathlib.Path(
     )
 ).expanduser()
 SESSION_INDEX = CACHE_DIR / "claude-session-index.json"
+
+AGENT_DATA_DIR = pathlib.Path(
+    os.environ.get(
+        "AGENT_PANE_DATA_DIR",
+        pathlib.Path(os.environ.get("XDG_DATA_HOME", HOME / ".local" / "share")) / "agent-pane",
+    )
+).expanduser()
+AGENT_TRASH = SessionTrash(AGENT_DATA_DIR / "session-trash.sqlite3")
 
 
 @dataclass
@@ -160,8 +169,8 @@ def message_body(record: dict) -> str:
     return content_text(record.get("content") or record.get("text"))
 
 
-def parse_timestamp(value: str | None) -> float | None:
-    if not value:
+def parse_timestamp(value: object) -> float | None:
+    if not isinstance(value, str) or not value:
         return None
     try:
         return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
@@ -229,6 +238,8 @@ def scan_one(file: pathlib.Path, active_ids: set[str]) -> Session | None:
                 try:
                     record = json.loads(line)
                 except json.JSONDecodeError:
+                    continue
+                if not isinstance(record, dict):
                     continue
                 if isinstance(record.get("sessionId"), str):
                     session_id = record["sessionId"]
@@ -442,6 +453,8 @@ def preview(file_value: str) -> None:
                     record = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                if not isinstance(record, dict):
+                    continue
                 role = message_role(record)
                 if role not in ("user", "assistant"):
                     continue
@@ -471,8 +484,6 @@ def read_session_by_file(file_value: str) -> Session:
 
 
 def shell_quote(value: str) -> str:
-    import shlex
-
     return shlex.quote(value)
 
 
@@ -487,20 +498,31 @@ def window_name(session: Session) -> str:
 
 
 def open_session(session: Session, mode: str) -> None:
-    cwd = session.cwd if session.cwd and pathlib.Path(session.cwd).exists() else str(HOME)
-    cmd = claude_command(session)
+    open_command(claude_command(session), session.cwd, window_name(session), mode)
+
+
+def open_command(cmd: str, cwd: str, name: str, mode: str) -> None:
+    cwd = cwd if cwd and pathlib.Path(cwd).is_dir() else str(HOME)
+    origin = os.environ.get("TMUX_ORIGIN_PANE", "")
     if mode == "window":
-        run(["tmux", "new-window", "-c", cwd, "-n", window_name(session), cmd], check=True)
-    elif mode == "split_h":
-        run(["tmux", "split-window", "-h", "-c", cwd, cmd], check=True)
-    elif mode == "split_v":
-        run(["tmux", "split-window", "-v", "-c", cwd, cmd], check=True)
+        target = []
+        if origin:
+            session_id = run(
+                ["tmux", "display-message", "-p", "-t", origin, "#{session_id}"],
+                capture_output=True, check=True,
+            ).stdout.strip()
+            target = ["-t", f"{session_id}:"]
+        run(["tmux", "new-window", *target, "-c", cwd, "-n", name, cmd], check=True)
+    elif mode in ("split_h", "split_v"):
+        direction = "-h" if mode == "split_h" else "-v"
+        target = ["-t", origin] if origin else []
+        run(["tmux", "split-window", direction, *target, "-c", cwd, cmd], check=True)
     elif mode == "current":
-        origin = os.environ.get("TMUX_ORIGIN_PANE", "")
         if not origin:
             raise RuntimeError("TMUX_ORIGIN_PANE is not set")
         typed = f"cd {shell_quote(cwd)} && {cmd}"
-        run(["tmux", "send-keys", "-t", origin, typed, "C-m"], check=True)
+        run(["tmux", "send-keys", "-t", origin, "-l", "--", typed], check=True)
+        run(["tmux", "send-keys", "-t", origin, "C-m"], check=True)
     else:
         raise RuntimeError(f"unknown open mode: {mode}")
 
@@ -771,14 +793,161 @@ def fzf_ui() -> None:
     open_session(session, mode_by_key.get(key, "window"))
 
 
+def history_entries() -> Iterable[HistoryEntry]:
+    for session in scan_sessions():
+        yield HistoryEntry("Claude", str(session.file), session.session_id, session.cwd,
+                           session.name, session.updated, session.status)
+    for session in session_providers.scan():
+        yield HistoryEntry(session.agent, session.ref, session.session_id, session.cwd,
+                           session.name, session.updated)
+
+
+def list_all_agents(in_trash: bool = False) -> None:
+    trashed = AGENT_TRASH.entries()
+    if in_trash:
+        entries = trashed
+    else:
+        hidden = {entry.identity for entry in trashed}
+        entries = [entry for entry in history_entries() if entry.identity not in hidden]
+    for entry in sorted(entries, key=lambda row: row.updated, reverse=True):
+        key = json.dumps([entry.agent, entry.ref, entry.session_id], ensure_ascii=True, separators=(",", ":"))
+        print(f"{key}\t{fit(entry.agent, 10)}  {fmt_time(entry.updated)}  {fit(entry.name, 46)}  "
+              f"{clean_cell(entry.cwd, 55)}  {clean_cell(entry.session_id)} {entry.status}".rstrip())
+
+
+def parse_agent_key(key: str) -> tuple[str, str, str]:
+    value = json.loads(key)
+    if not isinstance(value, list) or len(value) != 3 or not all(isinstance(item, str) for item in value):
+        raise ValueError("Invalid session selection")
+    return value[0], value[1], value[2]
+
+
+def trash_agents(keys: list[str]) -> None:
+    selected = {(agent, sid) for agent, _, sid in map(parse_agent_key, keys)}
+    entries = [entry for entry in history_entries() if entry.identity in selected]
+    AGENT_TRASH.add(entries)
+
+
+def preview_agent(key: str) -> None:
+    agent, ref, sid = parse_agent_key(key)
+    if agent == "Claude":
+        preview(ref)
+        return
+    session = session_providers.get(agent, ref)
+    if session is None or session.session_id != sid:
+        print("Session is no longer available.")
+        return
+    print(f"{agent}: {clean_cell(session.name)}")
+    print(f"{clean_cell(session.cwd)}  {clean_cell(session.session_id)}\n")
+    messages = deque(session_providers.preview_messages(session), maxlen=18)
+    if not messages:
+        print("No transcript preview available.")
+    for role, body in messages:
+        label = "User" if role == "user" else agent
+        # Transcript content is data. Strip control characters before handing it to fzf.
+        safe_body = "".join(c for c in body[:4000] if c in "\n\t" or c.isprintable())
+        print(f"{label}\n{safe_body}\n")
+
+
+def open_agent(key: str, mode: str) -> None:
+    agent, ref, sid = parse_agent_key(key)
+    if agent == "Claude":
+        if not command_exists("claude"):
+            raise RuntimeError("Claude Code CLI (claude) is not on PATH.")
+        session = read_session_by_file(ref)
+        if session.session_id != sid:
+            raise RuntimeError("Session is no longer available.")
+        open_session(session, mode)
+        return
+    session = session_providers.get(agent, ref)
+    if session is None or session.session_id != sid:
+        raise RuntimeError("Session is no longer available.")
+    argv = session.argv()
+    if not command_exists(argv[0]):
+        raise RuntimeError(f"{agent} CLI ({argv[0]}) is not on PATH.")
+    if not session.cwd or not pathlib.Path(session.cwd).is_dir():
+        raise RuntimeError(f"Session working directory is missing: {session.cwd or '(unknown)'}")
+    name = re.sub(r"[\s/:\\]+", "-", clean_cell(session.name, 40)).strip("-.") or argv[0]
+    open_command(f"exec {shlex.join(argv)}", session.cwd, name, mode)
+
+
+def run_agent_picker(script: str, in_trash: bool) -> tuple[str, list[str]]:
+    list_cmd = f"{script} {'--list-agent-trash' if in_trash else '--list-agents'}"
+    label = "Session trash" if in_trash else "Agent sessions"
+    shortcuts = (
+        "Enter restore  Tab select  Ctrl-z sessions  Ctrl-r refresh"
+        if in_trash else
+        "Enter resume  Ctrl-v right  Ctrl-s below  Ctrl-o origin  Tab select  Ctrl-x trash  Ctrl-z view trash  Ctrl-y copy ID"
+    )
+    keys = "enter,ctrl-z" if in_trash else "enter,ctrl-v,ctrl-s,ctrl-o,ctrl-x,ctrl-z,ctrl-y"
+    date_label = "TRASHED" if in_trash else "UPDATED"
+    proc = run(
+        [
+            "fzf", "--layout=reverse", "--info=inline", "--padding=1", "--border=rounded", "--multi",
+            f"--border-label= {shortcuts} ", "--border-label-pos=2:bottom",
+            f"--input-border=rounded", f"--input-label= Search {label.lower()} ",
+            "--list-border=rounded", f"--list-label= {label} ", "--preview-border=rounded",
+            "--preview-window=down:55%", "--delimiter=\t", "--with-nth=2..",
+            f"--header=AGENT       {date_label:<16}  SESSION                                        PROJECT / ID",
+            f"--expect={keys}", f"--preview={script} --preview-agent {{1}}",
+            f"--bind=alt-p:toggle-preview,ctrl-r:reload({list_cmd})",
+        ],
+        env={**os.environ, "FZF_DEFAULT_COMMAND": list_cmd}, stdout=subprocess.PIPE,
+    )
+    lines = proc.stdout.splitlines()
+    if proc.returncode not in (0, 1) or not lines:
+        return "cancel", []
+    return lines[0], [row.split("\t", 1)[0] for row in lines[1:] if row]
+
+
+def all_agents_ui() -> None:
+    missing = [name for name in ("fzf", "tmux") if not command_exists(name)]
+    if missing:
+        raise RuntimeError("Missing dependencies: " + ", ".join(missing))
+    script = shlex.join([sys.executable, str(pathlib.Path(__file__).resolve())])
+    modes = {"ctrl-v": "split_h", "ctrl-s": "split_v", "ctrl-o": "current"}
+    in_trash = False
+    try:
+        while True:
+            key, rows = run_agent_picker(script, in_trash)
+            if key == "ctrl-z":
+                in_trash = not in_trash
+                continue
+            if not rows:
+                return
+            if in_trash:
+                AGENT_TRASH.restore([(agent, sid) for agent, _, sid in map(parse_agent_key, rows)])
+            elif key == "ctrl-x":
+                trash_agents(rows)
+            elif key == "ctrl-y":
+                _, _, sid = parse_agent_key(rows[0])
+                run(["tmux", "set-buffer", "--", sid], check=True)
+            else:
+                open_agent(rows[0], modes.get(key, "window"))
+                return
+    except (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.CalledProcessError) as exc:
+        print(exc, file=sys.stderr)
+        input("Press Enter to close...")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--list", action="store_true")
+    parser.add_argument("--agents", action="store_true")
+    parser.add_argument("--list-agents", action="store_true")
+    parser.add_argument("--list-agent-trash", action="store_true")
+    parser.add_argument("--preview-agent")
     parser.add_argument("--preview")
     parser.add_argument("--copy-id")
     args = parser.parse_args()
 
-    if args.list:
+    if args.agents:
+        all_agents_ui()
+    elif args.list_agents or args.list_agent_trash:
+        list_all_agents(in_trash=args.list_agent_trash)
+    elif args.preview_agent:
+        preview_agent(args.preview_agent)
+    elif args.list:
         print_list()
     elif args.preview:
         preview(args.preview)
