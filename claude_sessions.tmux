@@ -169,8 +169,8 @@ def message_body(record: dict) -> str:
     return content_text(record.get("content") or record.get("text"))
 
 
-def parse_timestamp(value: str | None) -> float | None:
-    if not value:
+def parse_timestamp(value: object) -> float | None:
+    if not isinstance(value, str) or not value:
         return None
     try:
         return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
@@ -238,6 +238,8 @@ def scan_one(file: pathlib.Path, active_ids: set[str]) -> Session | None:
                 try:
                     record = json.loads(line)
                 except json.JSONDecodeError:
+                    continue
+                if not isinstance(record, dict):
                     continue
                 if isinstance(record.get("sessionId"), str):
                     session_id = record["sessionId"]
@@ -450,6 +452,8 @@ def preview(file_value: str) -> None:
                 try:
                     record = json.loads(line)
                 except json.JSONDecodeError:
+                    continue
+                if not isinstance(record, dict):
                     continue
                 role = message_role(record)
                 if role not in ("user", "assistant"):

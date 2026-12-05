@@ -36,7 +36,9 @@ class AgentSessionsTests(unittest.TestCase):
             "CALL_LOG": str(self.home / "commands"),
         }
         self.write_jsonl("claude/projects/proj/claude.jsonl", [
-            {"sessionId": "claude-id", "customTitle": "Claude project", "cwd": str(self.cwd)},
+            [],
+            {"sessionId": "claude-id", "customTitle": "Claude project", "cwd": str(self.cwd), "timestamp": 12,
+             "message": {"role": "user", "content": "Claude prompt"}},
         ])
         self.pi_path = self.write_jsonl("pi/subfolder/Pi's session.jsonl", [
             {"type": "session", "id": "pi-id", "cwd": str(self.cwd)},
@@ -110,7 +112,7 @@ fi
         self.assertNotIn("Pi project", self.run_picker("--list"))
 
         for agent, snippet in {
-            "Pi": "Pi prompt", "Codex": "Codex project", "OpenCode": "OpenCode reply",
+            "Claude": "Claude prompt", "Pi": "Pi prompt", "Codex": "Codex project", "OpenCode": "OpenCode reply",
             "ZCode": "ZCode reply", "Kimi Code": "Kimi prompt",
         }.items():
             self.assertIn(snippet, self.run_picker("--preview-agent", keys[agent]))
