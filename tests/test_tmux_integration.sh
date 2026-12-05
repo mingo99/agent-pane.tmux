@@ -25,6 +25,8 @@ grep -Fq 'after-select-pane[0] display-message user-hook' <<<"$hooks"
 [[ $(grep -Fc 'after-select-pane[910]' <<<"$hooks") -eq 1 ]]
 [[ $(grep -Fc 'after-select-pane[911]' <<<"$hooks") -eq 1 ]]
 TMUX="$tmux_env" tmux list-keys -T prefix P | grep -Fq 'user-binding'
+TMUX="$tmux_env" tmux list-keys -T prefix c | grep -Fq 'new-window'
+TMUX="$tmux_env" tmux list-keys -T prefix C | grep -Fq -- '--agents'
 
 tmux -L "$SOCKET" rename-session 'audit|special'
 pane_rows=$(TMUX="$tmux_env" TMUX_PANE="$pane1" bash "$ROOT/fzf_panes.tmux" panes_src)

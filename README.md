@@ -2,7 +2,7 @@
 
 > Agent task tracker, notification system, and fzf pane navigator for tmux.
 
-Tracks AI agent task lifecycle (running -> done/failed), provides unread/watch markers per pane/window, and bundles matching fzf popups for live panes and saved Claude Code sessions.
+Tracks AI agent task lifecycle (running -> done/failed), provides unread/watch markers per pane/window, and bundles matching fzf popups for live panes and saved agent sessions.
 
 ## Features
 
@@ -11,8 +11,8 @@ Tracks AI agent task lifecycle (running -> done/failed), provides unread/watch m
 - **Input pending** — Detects when an agent is waiting for user input
 - **Focus-aware clearing** — Unread markers auto-clear when pane/window is selected
 - **fzf pane navigator** — Browse all panes with agent status, MRU ordering, terminal preview, and move/kill/swap actions
-- **Claude history manager** — Search saved Claude Code sessions, preview transcripts, restore sessions, and trash or delete old history
-- **Recoverable trash** — Browse deleted sessions and restore them to their original location
+- **Agent sessions** — Search and resume saved Claude Code, Pi, Codex, OpenCode, ZCode, and Kimi Code conversations
+- **Shared session trash** — Hide saved sessions from the picker and restore them across all supported agents
 - **Agent event adapter** — Track lifecycle events from Claude Code, other agents, or custom scripts
 - **Health checks** — Diagnose dependencies and tmux integration with one command
 - **Unified popup UI** — Pane and session popups use the same fzf layout, default terminal background, bottom preview, visible selection background, and bottom shortcut label
@@ -122,8 +122,7 @@ to its own file. Restart Pi or run `/reload` after changing settings.
 
 Retries and queued follow-ups stay running until Pi settles. Finishing a turn
 marks it done; this extension does not detect interactive prompts from other
-extensions. Pi panes appear as agents in the pane navigator. The saved-session
-history manager remains specific to Claude Code.
+extensions. Pi panes appear as agents in the pane navigator. Saved Pi conversations are also available in the unified session picker.
 
 ### Generic agent events
 
@@ -175,7 +174,8 @@ PROMPT_COMMAND="_agent_pane_report_status${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
 | `prefix + m` | Jump to latest notified pane (question > unread) |
 | `prefix + M` | Jump back to last origin pane |
 | `prefix + f` | Open fzf pane navigator popup |
-| `prefix + C` | Open Claude Code history manager popup |
+| `prefix + c` | Create a new tmux window (tmux default) |
+| `prefix + C` | Search and resume saved agent sessions |
 
 ### fzf navigator actions
 
@@ -193,36 +193,42 @@ PROMPT_COMMAND="_agent_pane_report_status${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
 
 Multi-select with `Tab` — selecting multiple panes breaks them into a new window with auto-layout (wide → horizontal, tall → vertical, 3+ → tiled).
 
-### Claude history actions
+### Agent sessions
 
-`prefix + C` scans `~/.claude/projects` and opens a searchable Claude Code history list. It displays Claude's generated or custom session name (with slug/first-prompt fallbacks), and restored windows use the same name. `subagents/` transcripts are skipped by default. Active sessions are previewed with the same raw tmux capture used by the pane navigator; closed sessions use a compact transcript preview with `User` and `Claude` role labels.
+`prefix + C` opens a combined list ordered by most recently updated. Search
+by agent, title, working directory, or session ID. Enter resumes in a new
+window, Ctrl-v splits right, Ctrl-s splits below, and Ctrl-o resumes in the
+origin pane. Use Ctrl-r to reload and Alt-p to toggle the preview.
 
-| Shortcut | Action |
-|---|---|
-| `Enter` | Restore selected session in a new tmux window |
-| `Ctrl-v` | Restore in a right split |
-| `Ctrl-s` | Restore in a bottom split |
-| `Ctrl-o` | Type the restore command into the origin pane |
-| `Ctrl-i` | Toggle selection for the current session |
-| `Ctrl-x` | Delete selected sessions, or the current session if none are selected |
-| `Ctrl-y` | Copy session id |
-| `Ctrl-z` | Open trash manager |
-| `Ctrl-r` | Reload session list |
-| `Alt-p` | Toggle preview |
+| Agent | Session source | Resume command |
+|---|---|---|
+| Claude Code | `~/.claude/projects` or `CLAUDE_CONFIG_DIR` | `claude --resume ID` |
+| Pi | `~/.pi/agent/sessions`, `PI_CODING_AGENT_SESSION_DIR`, or Pi's `sessionDir` setting | `pi --session PATH` |
+| Codex | `~/.codex/sessions` or `CODEX_HOME` | `codex resume ID` |
+| OpenCode | Local session database and `opencode session list` for the origin project | `opencode --session ID` |
+| ZCode | `~/.zcode/cli/db/db.sqlite` or `ZCODE_SESSION_DB_PATH` | `zcode --resume ID` |
+| Kimi Code | `~/.kimi-code/sessions` or `KIMI_CODE_HOME` | `kimi --session ID` |
 
-Trash location:
+Install the agent's CLI to resume a session. Kimi Code shows the last saved
+prompt in the preview when available.
 
-```text
-~/.local/share/tmux-claude-sessions/trash/
-```
+### Shared session trash
 
-After pressing `Ctrl-x`, choose `t` to move transcripts to trash or `d` to delete them permanently. Both choices require confirmation, support multiple selected sessions, and reopen the session list automatically afterward. Active sessions are protected from both actions.
+Use Tab to select sessions from any supported agent, then Ctrl-x to move them
+to the plugin's trash. Ctrl-z switches between the session list and the trash.
+In the trash, select one or more sessions and press Enter to bring them back.
+Ctrl-y in the session list copies the current session ID to the tmux paste
+buffer.
 
-Press `Ctrl-z` to browse the trash. `Enter` restores a session to its original
-path; `Ctrl-x` permanently removes a trash entry. Restoration refuses to
-overwrite an existing transcript.
+The trash hides sessions in this plugin only. It leaves the original files
+and databases in place, so a trashed session is still visible in the agent's
+own history. The trash is stored in
+`${XDG_DATA_HOME:-~/.local/share}/agent-pane/session-trash.sqlite3`. Set
+`AGENT_PANE_DATA_DIR` to keep the plugin's trash in another directory.
 
-Sessions launched through this manager set pane option `@claude_session_id`, so the history list can mark them as `active` while the pane exists.
+If you previously moved Claude transcripts with the old file-based trash,
+run `claude_sessions.tmux` directly and press Ctrl-z to recover those files.
+New trash actions in the unified picker use the shared trash described above.
 
 ## Status Bar Icons
 
@@ -268,8 +274,8 @@ Run:
 ~/.config/tmux/plugins/agent-pane.tmux/scripts/doctor.sh
 ```
 
-It checks dependencies, executable files, Claude history, and indexed tmux
-hooks without changing configuration.
+It checks dependencies, executable files, supported agent CLIs, and indexed
+tmux hooks without changing configuration.
 
 ## Development
 
@@ -300,13 +306,14 @@ CI runs the same suite on Linux and macOS.
 | `scripts/window_task_icon.sh` | Renders the agent status icon for a window |
 | `scripts/append_agent_status_icon.sh` | Patches window-status-format with the icon |
 | `fzf_panes.tmux` | fzf-based pane navigator with status, MRU, preview |
-| `claude_sessions.tmux` | fzf-based Claude Code history manager |
+| `claude_sessions.tmux` | fzf session picker and legacy Claude history manager |
+| `session_history.py` | Shared trash for all supported agents |
 
 ## Dependencies
 
 - `bash`, `awk`, `sed`, `date` (standard POSIX)
 - `fzf` — required for the pane navigator popup (`f` key)
-- `python3` — required for the Claude history manager popup (`C` key)
+- `python3` — required for the agent session picker (`C` key)
 - `claude` — required to restore Claude Code sessions
 - Nerd Font — required for status icons
 - tmux ≥ 3.2 (for `display-popup` support)
