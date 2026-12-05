@@ -137,7 +137,16 @@ fi
                 self.run_picker("--agents")
                 args = (self.home / "commands").read_text().splitlines()
                 self.assertEqual(args[:5], ["new-window", "-t", "$7:", "-c", str(self.cwd)])
-                self.assertEqual(shlex.split(args[-1]), ["exec", *expected])
+                resume = shlex.split(args[-1])
+                if agent == "Pi":
+                    # macOS reports a physical cwd (e.g. /private/var), while
+                    # the fixture path can use an equivalent symlink (/var).
+                    self.assertEqual(resume[:-1], ["exec", *expected[:-1]])
+                    path = pathlib.Path(resume[-1])
+                    self.assertTrue(path.is_absolute())
+                    self.assertTrue(path.samefile(self.pi_path))
+                else:
+                    self.assertEqual(resume, ["exec", *expected])
 
     def test_shared_trash_hides_and_restores_all_providers(self):
         original = self.run_picker("--list-agents")
