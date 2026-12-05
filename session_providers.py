@@ -136,7 +136,7 @@ def transcript_session(agent: str, file: pathlib.Path, title: str = "") -> Saved
         updated = file.stat().st_mtime
     except OSError:
         return None
-    return SavedSession(agent, str(file), sid, text(meta.get("cwd")), title or first_prompt or sid, updated)
+    return SavedSession(agent, str(file.absolute()), sid, text(meta.get("cwd")), title or first_prompt or sid, updated)
 
 
 def pi_root() -> pathlib.Path:

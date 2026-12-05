@@ -98,7 +98,7 @@ fi
             db.execute("INSERT INTO part VALUES ('m', '{\"type\":\"text\",\"text\":\"ZCode reply\"}', 1)")
 
     def run_picker(self, *args):
-        return subprocess.check_output([sys.executable, str(SCRIPT), *args], env=self.env, text=True)
+        return subprocess.check_output([sys.executable, str(SCRIPT), *args], cwd=self.home, env=self.env, text=True)
 
     def test_combined_list_preserves_legacy_claude_view(self):
         output = self.run_picker("--list-agents")
@@ -116,6 +116,8 @@ fi
             self.assertIn(snippet, self.run_picker("--preview-agent", keys[agent]))
 
     def test_selected_session_uses_agent_resume_command_and_origin(self):
+        # Pi resolves resume paths from the restored project, not the picker cwd.
+        self.env["PI_CODING_AGENT_SESSION_DIR"] = "pi"
         for agent, expected in {
             "Pi": ["pi", "--session", str(self.pi_path)],
             "Codex": ["codex", "resume", "codex-id"],
