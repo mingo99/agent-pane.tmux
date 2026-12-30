@@ -20,18 +20,24 @@ except (json.JSONDecodeError, AttributeError):
 ' <<<"$payload")"
   if [[ -n "$session_id" && -n "${TMUX_PANE:-}" ]]; then
     tmux set-option -p -t "$TMUX_PANE" @claude_session_id "$session_id" 2>/dev/null || true
+    tmux set-option -p -t "$TMUX_PANE" @agent_kind Claude 2>/dev/null || true
+    tmux set-option -p -t "$TMUX_PANE" @agent_session_id "$session_id" 2>/dev/null || true
   fi
 fi
 
 case "$event" in
+  session_end)
+    "$SCRIPT_DIR/agent_task_event.sh" forget
+    exec "$SCRIPT_DIR/agent_task_event.sh" clear
+    ;;
   start)
-    exec "$SCRIPT_DIR/agent_task_event.sh" start
+    exec "$SCRIPT_DIR/agent_task_event.sh" start "Claude turn"
     ;;
   stop)
     exec "$SCRIPT_DIR/agent_task_event.sh" done
     ;;
   notify)
-    exec "$SCRIPT_DIR/agent_task_event.sh" input
+    exec "$SCRIPT_DIR/agent_task_event.sh" input "Claude notification / input"
     ;;
   *)
     exit 0

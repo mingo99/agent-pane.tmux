@@ -42,7 +42,6 @@ if [[ -n "$current_pane" ]]; then
 fi
 
 tmux set-option -p -u -t "$pid" @agent_unread 2>/dev/null || true
-tmux set-option -p -u -t "$pid" @op_question_pending 2>/dev/null || true
 tmux set-option -w -u -t "$wid" @unread 2>/dev/null || true
 tmux set-option -w -u -t "$wid" @watch_failed 2>/dev/null || true
 
