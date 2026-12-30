@@ -230,6 +230,83 @@ If you previously moved Claude transcripts with the old file-based trash,
 run `claude_sessions.tmux` directly and press Ctrl-z to recover those files.
 New trash actions in the unified picker use the shared trash described above.
 
+## Agent Inbox and launcher
+
+Two optional popups supplement the existing pane and session navigators.
+Defaults are **prefix + A** (Inbox) and **prefix + G** (launcher). Existing
+unrelated key bindings are left alone; pick a free key if either is occupied,
+or set the option to `none` to disable it.
+
+```tmux
+set -g @agent-pane-key-inbox 'A'
+set -g @agent-pane-key-launcher 'G'
+```
+
+### Agent Inbox
+
+Enter focuses the selected live pane. Ctrl-r refreshes all tasks; Alt-1 shows
+pending/unread, Alt-2 running, Alt-3 finished/failed, Alt-0 all. Elapsed time
+is measured from the start event; it is unknown if no start was observed.
+Viewing a pane only clears unread state, not waiting-for-input or task state.
+A new start, completion, failure, or explicit clear resolves the pending
+marker. A finished turn is not proof that tests or a command succeeded.
+Rows remain available in the all/finished filters while the pane exists.
+
+For local tooling, run:
+
+```sh
+python3 ~/.tmux/plugins/agent-pane.tmux/agent_workspace.py --json
+```
+
+It returns a snapshot of observed live task metadata (including summaries
+provided by the adapter and project basenames). There is no networking,
+background daemon, or history database. Treat summaries as potentially
+private; redact or omit them before publishing to any external dashboard.
+For agents without lifecycle hooks, missing state means unknown.
+
+### Live session association
+
+Enter in the six-agent session picker focuses an exact matching live pane
+instead of opening another window. Explicit Ctrl-v, Ctrl-s and Ctrl-o
+retain their resume behavior; those can start another instance. If multiple
+live panes report the same session, use the pane navigator to choose one.
+The picker never matches merely by project path. Explicit resumes through
+the picker register the native ID for the lifetime of their wrapper; Claude
+hook JSON and Pi's session manager can identify native sessions too. For
+other directly launched agents without identity hooks, association is not
+known until resumed through the picker; no transcript heuristics are used.
+
+Optionally add a Claude SessionEnd hook calling
+`scripts/claude_task_event.sh session_end` to clear native identity when a
+manually launched session closes. For custom adapters, report exact native
+identity via `agent_task_event.sh identify "Codex" "<native-session-id>"`
+and `forget` on exit; don't mistake the working directory for an ID.
+
+### Project launcher
+
+The popup searches the current directory and immediate child directories
+of configured project roots, selects an installed Agent/preset, then opens
+a window, right pane, or lower pane. The existing directory is the first
+checkout option. Creating a new Git worktree requires choosing the explicit
+worktree option, an unused absolute path and a new branch name, and a
+separate confirmation; no branch or existing worktree is overwritten.
+
+Set `AGENT_PANE_PROJECT_ROOTS` to a colon-separated list of roots (default
+`~/Workspace`). Define optional model/start-argument presets in
+`~/.config/agent-pane/launcher.json` (or `AGENT_PANE_PRESETS`):
+
+```json
+[
+  {"name":"Claude default","agent":"Claude","args":[]},
+  {"name":"Codex model","agent":"Codex","args":["--model","MODEL_NAME"]},
+  {"name":"Pi model","agent":"Pi","args":["--model","MODEL_NAME"]}
+]
+```
+
+Use model names and flags supported by your installed CLI. Arguments are
+passed as individual argv elements, without shell evaluation. No API keys
+are needed in this file. The default presets contain no flags.
+
 ## Status Bar Icons
 
 The plugin appends status icons to your existing `window-status-format`:

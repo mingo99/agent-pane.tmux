@@ -28,8 +28,22 @@ mark_unread_if_inactive() {
 }
 
 case "$event" in
+  identify)
+    [[ -n "$summary" && -n "${3:-}" ]] || exit 0
+    set_pane @agent_kind "$summary"
+    set_pane @agent_session_id "$3"
+    exit 0
+    ;;
+  forget)
+    unset_pane @agent_kind
+    unset_pane @agent_session_id
+    unset_pane @claude_session_id
+    exit 0
+    ;;
   start|running)
     set_pane @agent_status running
+    set_pane @agent_started_at "$now"
+    unset_pane @agent_summary
     unset_pane @agent_unread
     unset_pane @op_question_pending
     ;;
@@ -52,6 +66,7 @@ case "$event" in
     unset_pane @agent_status
     unset_pane @agent_summary
     unset_pane @agent_updated_at
+    unset_pane @agent_started_at
     unset_pane @agent_unread
     unset_pane @op_question_pending
     tmux refresh-client -S 2>/dev/null || true

@@ -79,6 +79,21 @@ tmux bind "$KEY_SESSIONS" display-popup -E -d '#{pane_current_path}' -w "$POPUP_
   -b rounded -s 'bg=default,fg=default' -S 'bg=default,fg=default' \
   "TMUX_ORIGIN_PANE='#{pane_id}' '$CURRENT_DIR/claude_sessions.tmux' --agents"
 
+# New optional bindings: never replace an existing unrelated binding.
+KEY_INBOX="$(option_or_default @agent-pane-key-inbox A)"
+KEY_LAUNCHER="$(option_or_default @agent-pane-key-launcher G)"
+bind_workspace_popup() {
+  local key="$1" flag="$2" title="$3" existing
+  [[ "$key" == none ]] && return 0
+  existing="$(tmux list-keys -T prefix "$key" 2>/dev/null || true)"
+  if [[ -z "$existing" || "$existing" == *agent_workspace.py* ]]; then
+    tmux bind "$key" display-popup -E -d '#{pane_current_path}' -w "$POPUP_WIDTH" -h "$POPUP_HEIGHT" -T "$title" \
+      "TMUX_ORIGIN_PANE='#{pane_id}' python3 '$CURRENT_DIR/agent_workspace.py' $flag"
+  fi
+}
+bind_workspace_popup "$KEY_INBOX" --inbox ' Agent Inbox '
+bind_workspace_popup "$KEY_LAUNCHER" --launch ' Agent Launcher '
+
 # ============================================================
 # Status bar — append agent task icon to window format
 # ============================================================

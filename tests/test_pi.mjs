@@ -13,6 +13,8 @@ const emit = async (name, event = {}) => handlers.get(name)(event);
 const last = () => calls.at(-1)[1][1];
 await emit('session_start');
 assert.equal(last(), 'clear');
+await handlers.get('session_start')({}, { sessionManager: { getSessionId: () => 'pi-id' } });
+assert.deepEqual(calls.at(-1)[1].slice(1), ['identify', 'Pi', 'pi-id']);
 await emit('agent_start');
 assert.equal(last(), 'start');
 assert.equal(handlers.has('agent_end'), false, 'low-level completion must not notify');

@@ -39,6 +39,7 @@ track_start() {
   now="$(date +%s)"
   tmux set-option -p -t "$pane_id" @agent_status running 2>/dev/null || true
   tmux set-option -p -t "$pane_id" @agent_summary "$current_cmd" 2>/dev/null || true
+  tmux set-option -p -t "$pane_id" @agent_started_at "$now" 2>/dev/null || true
   tmux set-option -p -t "$pane_id" @agent_updated_at "$now" 2>/dev/null || true
   tmux set-option -p -u -t "$pane_id" @agent_unread 2>/dev/null || true
 }
@@ -46,6 +47,7 @@ track_start() {
 track_completion() {
   local result="$1" message now active_pane
   message="${current_cmd} finished"
+  [[ ! "${exit_status:-}" =~ ^[0-9]+$ ]] && message="${current_cmd} finished (exit unknown)"
   [[ "$result" == "failed" ]] && message="${current_cmd} failed"
   now="$(date +%s)"
   tmux set-option -p -t "$pane_id" @agent_status "$result" 2>/dev/null || true

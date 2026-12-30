@@ -141,12 +141,12 @@ fi
                 if agent == "Pi":
                     # macOS reports a physical cwd (e.g. /private/var), while
                     # the fixture path can use an equivalent symlink (/var).
-                    self.assertEqual(resume[:-1], ["exec", *expected[:-1]])
+                    self.assertEqual(resume[:-1], [str(ROOT / "scripts" / "resume_agent.sh"), agent, "pi-id", *expected[:-1]])
                     path = pathlib.Path(resume[-1])
                     self.assertTrue(path.is_absolute())
                     self.assertTrue(path.samefile(self.pi_path))
                 else:
-                    self.assertEqual(resume, ["exec", *expected])
+                    self.assertEqual(resume, [str(ROOT / "scripts" / "resume_agent.sh"), agent, expected[-1], *expected])
 
     def test_shared_trash_hides_and_restores_all_providers(self):
         original = self.run_picker("--list-agents")

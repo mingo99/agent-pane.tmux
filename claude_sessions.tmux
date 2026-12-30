@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Iterable
 
 import session_providers
+import agent_workspace
 from session_history import HistoryEntry, SessionTrash
 
 
@@ -851,13 +852,18 @@ def preview_agent(key: str) -> None:
 
 def open_agent(key: str, mode: str) -> None:
     agent, ref, sid = parse_agent_key(key)
+    if mode == "window":
+        active = agent_workspace.active_match(agent, sid)
+        if active:
+            agent_workspace.focus(active)
+            return
     if agent == "Claude":
         if not command_exists("claude"):
             raise RuntimeError("Claude Code CLI (claude) is not on PATH.")
         session = read_session_by_file(ref)
         if session.session_id != sid:
             raise RuntimeError("Session is no longer available.")
-        open_session(session, mode)
+        open_command(shlex.join([str(pathlib.Path(__file__).resolve().parent / "scripts" / "resume_agent.sh"), agent, sid, "claude", "--resume", sid]), session.cwd, window_name(session), mode)
         return
     session = session_providers.get(agent, ref)
     if session is None or session.session_id != sid:
@@ -868,7 +874,7 @@ def open_agent(key: str, mode: str) -> None:
     if not session.cwd or not pathlib.Path(session.cwd).is_dir():
         raise RuntimeError(f"Session working directory is missing: {session.cwd or '(unknown)'}")
     name = re.sub(r"[\s/:\\]+", "-", clean_cell(session.name, 40)).strip("-.") or argv[0]
-    open_command(f"exec {shlex.join(argv)}", session.cwd, name, mode)
+    open_command(shlex.join([str(pathlib.Path(__file__).resolve().parent / "scripts" / "resume_agent.sh"), agent, sid, *argv]), session.cwd, name, mode)
 
 
 def run_agent_picker(script: str, in_trash: bool) -> tuple[str, list[str]]:
